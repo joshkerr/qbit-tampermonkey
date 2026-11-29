@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.14.1
+// @version      1.15.0
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
 // @match        *://*/*
@@ -171,24 +171,58 @@
             position: fixed;
             bottom: 20px;
             right: 20px;
-            padding: 14px 20px;
-            border-radius: 8px;
-            color: white;
-            font-size: 14px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-sizing: border-box;
+            min-width: 240px;
+            max-width: 360px;
+            margin: 0;
+            padding: 12px 16px 12px 12px;
+            border-radius: 14px;
+            border: 0.5px solid rgba(255, 255, 255, 0.6);
+            background: rgba(246, 246, 248, 0.72);
+            -webkit-backdrop-filter: blur(24px) saturate(180%);
+            backdrop-filter: blur(24px) saturate(180%);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.08),
+                inset 0 1px 0 rgba(255, 255, 255, 0.5);
+            color: #1d1d1f;
+            font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+            letter-spacing: -0.01em;
+            text-align: left;
+            overflow-wrap: anywhere;
             z-index: 999999;
-            animation: qbit-slide-in 0.3s ease;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            max-width: 350px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            animation: qbit-slide-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+            transition: bottom 0.25s ease;
         }
-        .qbit-toast-success {
-            background: #4CAF50;
+        .qbit-toast-icon {
+            flex: none;
+            display: block;
+            width: 26px;
+            height: 26px;
         }
-        .qbit-toast-error {
-            background: #f44336;
+        .qbit-toast-text { flex: 1; min-width: 0; }
+        .qbit-toast-success .qbit-toast-icon { color: #28a745; }
+        .qbit-toast-error .qbit-toast-icon { color: #ff3b30; }
+        .qbit-toast-info .qbit-toast-icon { color: #007aff; }
+        /* Browsers without backdrop-filter get a near-opaque panel so text stays readable */
+        @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+            .qbit-toast { background: rgba(246, 246, 248, 0.97); }
         }
-        .qbit-toast-info {
-            background: #2196F3;
+        @media (prefers-color-scheme: dark) {
+            .qbit-toast {
+                border-color: rgba(255, 255, 255, 0.14);
+                background: rgba(40, 40, 44, 0.66);
+                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+                color: #f5f5f7;
+            }
+            .qbit-toast-success .qbit-toast-icon { color: #32d74b; }
+            .qbit-toast-error .qbit-toast-icon { color: #ff453a; }
+            .qbit-toast-info .qbit-toast-icon { color: #0a84ff; }
+            @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+                .qbit-toast { background: rgba(40, 40, 44, 0.97); }
+            }
         }
         @keyframes qbit-slide-in {
             from {
@@ -318,16 +352,71 @@
 
         const toast = document.createElement('div');
         toast.className = `qbit-toast qbit-toast-${type}`;
-        toast.textContent = message;
-        // Stack above any toasts already showing instead of overlapping them
-        const existing = document.querySelectorAll('.qbit-toast').length;
-        toast.style.bottom = `${20 + existing * 60}px`;
+        toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+        toast.appendChild(createToastIcon(type));
+        const text = document.createElement('div');
+        text.className = 'qbit-toast-text';
+        text.textContent = message;
+        toast.appendChild(text);
+        // New toasts go on top of the stack, so place this one before it is
+        // shown instead of letting it animate up from the bottom
+        toast.style.bottom = `${nextToastBottom()}px`;
         document.body.appendChild(toast);
 
         setTimeout(() => {
             toast.style.animation = 'qbit-slide-in 0.3s ease reverse';
-            setTimeout(() => toast.remove(), 300);
+            setTimeout(() => {
+                toast.remove();
+                restackToasts();
+            }, 300);
         }, 4000);
+    }
+
+    // Stack toasts upward by their real heights, since long messages wrap
+    function nextToastBottom() {
+        let bottom = 20;
+        document.querySelectorAll('.qbit-toast').forEach(t => {
+            bottom += t.offsetHeight + 10;
+        });
+        return bottom;
+    }
+
+    function restackToasts() {
+        let bottom = 20;
+        document.querySelectorAll('.qbit-toast').forEach(t => {
+            t.style.bottom = `${bottom}px`;
+            bottom += t.offsetHeight + 10;
+        });
+    }
+
+    // SF Symbols-style filled circle icons. Built with DOM calls rather than
+    // innerHTML so pages enforcing Trusted Types don't reject them.
+    const TOAST_ICON_PATHS = {
+        success: 'M7.5 12.5l3 3 6-6.5',
+        error: 'M8.5 8.5l7 7M15.5 8.5l-7 7',
+        info: 'M12 11v5.5M12 7.6v.1'
+    };
+
+    function createToastIcon(type) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('class', 'qbit-toast-icon');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('aria-hidden', 'true');
+        const circle = document.createElementNS(ns, 'circle');
+        circle.setAttribute('cx', '12');
+        circle.setAttribute('cy', '12');
+        circle.setAttribute('r', '11');
+        circle.setAttribute('fill', 'currentColor');
+        const mark = document.createElementNS(ns, 'path');
+        mark.setAttribute('d', TOAST_ICON_PATHS[type] || TOAST_ICON_PATHS.info);
+        mark.setAttribute('fill', 'none');
+        mark.setAttribute('stroke', '#fff');
+        mark.setAttribute('stroke-width', '2.4');
+        mark.setAttribute('stroke-linecap', 'round');
+        mark.setAttribute('stroke-linejoin', 'round');
+        svg.append(circle, mark);
+        return svg;
     }
 
     function isDarkMode() {
