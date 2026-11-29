@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.14.0
+// @version      1.14.1
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
 // @match        *://*/*
@@ -1689,6 +1689,40 @@
         return await autoLoginViaTab();
     }
 
+    // Interpret a /api/v2/torrents/add response across qBittorrent versions.
+    // Before 5.2 (WebAPI < 2.14): 200 "Ok." on success, 200 "Fails." on failure.
+    // 5.2+: 200 JSON {success_count, failure_count, pending_count, added_torrent_ids},
+    // 202 when an add is still pending (e.g. a URL being fetched), 409 when all fail.
+    // Returns { ok, pending, reason } - reason is the server's explanation, if any.
+    function interpretAddResponse(response) {
+        const status = response.status;
+        const text = String(response.responseText || '').trim();
+        if ((status === 200 || status === 202) && text === 'Ok.') return { ok: true, pending: false };
+        if (status === 200 || status === 202) {
+            let body = null;
+            try { body = JSON.parse(text); } catch (e) { /* not JSON */ }
+            if (body && typeof body === 'object' && 'success_count' in body) {
+                const added = Number(body.success_count) || 0;
+                const pending = Number(body.pending_count) || 0;
+                if (added + pending > 0) return { ok: true, pending: added === 0 };
+                return { ok: false, reason: 'qBittorrent added nothing' };
+            }
+            if (text === 'Fails.') return { ok: false, reason: 'rejected (already added or invalid?)' };
+        }
+        if (status === 409) return { ok: false, reason: 'rejected (already added or invalid?)' };
+        if (status === 415) return { ok: false, reason: 'not a valid torrent file' };
+        // Show whatever the server said, minus any HTML, kept toast-sized
+        const reason = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150)
+            || response.statusText || '';
+        return { ok: false, reason };
+    }
+
+    function reportAddFailure(response, result, kind) {
+        const reason = result.reason ? `: ${result.reason}` : '';
+        showToast(`qBittorrent: Failed to add torrent (${response.status})${reason}`, 'error');
+        console.warn(`qBittorrent ${kind} failed:`, response.status, response.responseText, response.responseHeaders);
+    }
+
     async function addTorrentByUrl(url, torrentName = '', retryCount = 0) {
         if (!await ensureAuthenticated()) {
             return false;
@@ -1727,14 +1761,11 @@
                 { 'Content-Type': 'application/x-www-form-urlencoded' }
             );
 
-            if (response.status === 200 && response.responseText === 'Ok.') {
+            const result = interpretAddResponse(response);
+            if (result.ok) {
                 const displayName = torrentName || (url.startsWith('magnet:') ? 'Magnet link' : 'Torrent');
-                showToast(`Added: ${displayName}`, 'success');
+                showToast(`${result.pending ? 'Queued' : 'Added'}: ${displayName}`, 'success');
                 return true;
-            } else if (response.status === 415) {
-                showToast('qBittorrent: Torrent file is not valid', 'error');
-                console.warn('qBittorrent 415 error - invalid torrent. URL:', url);
-                return false;
             } else if (response.status === 403 && retryCount < 1) {
                 // Session might have expired or CSRF issue - force re-login and retry
                 debugLog('qBittorrent: Got 403, forcing re-login...');
@@ -1742,8 +1773,8 @@
                 GM_setValue('qbit_session', null);
                 return await addTorrentByUrl(url, torrentName, retryCount + 1);
             } else {
-                showToast(`qBittorrent: Failed to add torrent (${response.status})`, 'error');
-                console.warn('qBittorrent add torrent failed:', response.status, response.responseText, response.responseHeaders);
+                if (response.status === 415) console.warn('qBittorrent 415 - invalid torrent. URL:', url);
+                reportAddFailure(response, result, 'add torrent');
                 return false;
             }
         } catch (error) {
@@ -1827,7 +1858,8 @@
                 boundary
             );
 
-            if (response.status === 200 && response.responseText === 'Ok.') {
+            const result = interpretAddResponse(response);
+            if (result.ok) {
                 showToast(`Added: ${fileName}`, 'success');
                 return true;
             } else if (response.status === 403 && retryCount < 1) {
@@ -1837,8 +1869,7 @@
                 GM_setValue('qbit_session', null);
                 return await addTorrentByFile(fileBlob, fileName, retryCount + 1);
             } else {
-                showToast(`qBittorrent: Failed to add torrent (${response.status})`, 'error');
-                console.warn('qBittorrent upload failed:', response.status, response.responseText);
+                reportAddFailure(response, result, 'upload');
                 return false;
             }
         } catch (error) {
@@ -1893,8 +1924,11 @@
                 method: 'POST',
                 url: url,
                 headers: requestHeaders,
-                data: binaryData.buffer,
-                binary: true,
+                // Send a Blob: Tampermonkey and Violentmonkey both pass its bytes
+                // through untouched. `binary: true` means "data is a binary
+                // string" - Violentmonkey stringifies an ArrayBuffer under it,
+                // so qBittorrent got an unparseable body and answered 400.
+                data: new Blob([binaryData], { type: `multipart/form-data; boundary=${boundary}` }),
                 withCredentials: true,
                 anonymous: false,
                 timeout: REQUEST_TIMEOUT_MS,

@@ -27,7 +27,7 @@ function setup(t, { state = initialState, handler, storage = {}, addOK = true } 
     w.GM_xmlhttpRequest = options => {
         requests.push(options);
         queueMicrotask(() => {
-            const command = options.data ? JSON.parse(options.data) : null;
+            const command = typeof options.data === 'string' && options.data ? JSON.parse(options.data) : null;
             const result = handler?.(command, options);
             if (result === 'pending') return;
             if (result?.event) return options[result.event]();
@@ -39,7 +39,7 @@ function setup(t, { state = initialState, handler, storage = {}, addOK = true } 
     w.__add = async (...args) => { adds.push(args); return addOK; };
     w.eval(source.replace('    init();\n})();', `
         globalThis.__test = { parseShowHint, validateDaemonSettings, daemonRequest, loginToDaemon, showFollowModal, showConfigModal,
-            handleLink, setupMagnetProtocolInterceptor, handleTorrentDownload,
+            handleLink, setupMagnetProtocolInterceptor, handleTorrentDownload, interpretAddResponse, qbitRequestBinary,
             stubAdds() { signInFromGestureIfNeeded = async () => true; addTorrentByUrl = globalThis.__add; addTorrentByFile = globalThis.__add; },
             stubBlob(blob) { downloadTorrentFile = async () => blob; }
         };
@@ -398,4 +398,33 @@ test('proxy errors do not trigger a password login', async t => {
     await tick();
     assert.equal(ctx.requests.length, 1);
     assert.equal(ctx.requests[0].data, undefined);
+});
+
+test('torrents/add responses are read correctly across qBittorrent versions', t => {
+    const { api } = setup(t);
+    const read = (status, responseText, statusText) => plain(api.interpretAddResponse({ status, responseText, statusText }));
+    const json = body => JSON.stringify(body);
+    // qBittorrent < 5.2
+    assert.equal(read(200, 'Ok.').ok, true);
+    assert.equal(read(200, 'Fails.').ok, false);
+    // qBittorrent 5.2+ (WebAPI 2.14)
+    assert.deepEqual(read(200, json({ success_count: 1, failure_count: 0, pending_count: 0, added_torrent_ids: ['abc'] })), { ok: true, pending: false });
+    assert.deepEqual(read(202, json({ success_count: 0, failure_count: 0, pending_count: 1, added_torrent_ids: [] })), { ok: true, pending: true });
+    assert.equal(read(200, json({ success_count: 0, failure_count: 1, pending_count: 0 })).ok, false);
+    assert.equal(read(409, '').ok, false);
+    // Failures carry the server's reason, stripped of HTML
+    assert.match(read(415, "Error: 'x.torrent' is not a valid torrent file.").reason, /not a valid torrent/);
+    assert.equal(read(400, '<html><body><h1>Bad Request</h1></body></html>').reason, 'Bad Request');
+    assert.equal(read(400, '', 'Bad Request').reason, 'Bad Request');
+});
+
+test('torrent uploads go through GM as a Blob, not binary-string mode', async t => {
+    const { api, requests, w } = setup(t, { handler: () => ({ body: 'Ok.' }) });
+    const bytes = new Uint8Array([0x64, 0x00, 0xff, 0x65]);
+    await api.qbitRequestBinary('/api/v2/torrents/add', bytes, 'XYZ');
+    const req = requests.at(-1);
+    assert.equal(req.binary, undefined);
+    assert.ok(req.data instanceof w.Blob);
+    assert.deepEqual([...new Uint8Array(await req.data.arrayBuffer())], [...bytes]);
+    assert.equal(req.headers['Content-Type'], 'multipart/form-data; boundary=XYZ');
 });
