@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.15.0
+// @version      1.16.0
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
 // @match        *://*/*
@@ -29,7 +29,9 @@
     const CONFIG = {
         // qBittorrent Web UI settings
         qbittorrent: {
-            get url() { return GM_getValue('qbit_url', 'http://localhost:8080'); },
+            get primaryUrl() { return GM_getValue('qbit_url', 'http://localhost:8080'); },
+            get backupUrl() { return GM_getValue('qbit_backup_url', ''); },
+            get url() { return selectedQbitUrl || this.primaryUrl; },
             get username() { return GM_getValue('qbit_username', 'admin'); },
             get password() { return GM_getValue('qbit_password', 'adminadmin'); },
         },
@@ -65,6 +67,45 @@
 
     // Session ID for qBittorrent authentication
     let qbitSessionId = null;
+    let selectedQbitUrl = '';
+    let qbitAddressProbe = null;
+
+    function probeQbitAddress(base) {
+        return new Promise(resolve => {
+            const fail = () => resolve(false);
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url: base + '/api/v2/app/version',
+                timeout: 2500,
+                onload: response => resolve(
+                    response.status === 200 &&
+                    /^v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(String(response.responseText).trim())
+                ),
+                onerror: fail,
+                ontimeout: fail,
+                onabort: fail
+            });
+        }).catch(() => false);
+    }
+
+    async function selectQbitAddress() {
+        const { primaryUrl, backupUrl } = CONFIG.qbittorrent;
+        if (!backupUrl || selectedQbitUrl) return true;
+        if (!qbitAddressProbe) {
+            qbitAddressProbe = (async () => {
+                for (const address of new Set([primaryUrl, backupUrl])) {
+                    if (await probeQbitAddress(address)) {
+                        if (CONFIG.qbittorrent.primaryUrl !== primaryUrl ||
+                            CONFIG.qbittorrent.backupUrl !== backupUrl) return false;
+                        selectedQbitUrl = address;
+                        return true;
+                    }
+                }
+                return false;
+            })().finally(() => { qbitAddressProbe = null; });
+        }
+        return qbitAddressProbe;
+    }
 
     // ============================================
     // STYLES
@@ -113,6 +154,7 @@
             font-size: 14px;
         }
         .qbit-modal input[type="text"],
+        .qbit-modal input[type="url"],
         .qbit-modal input[type="password"],
         .qbit-modal input[type="number"],
         .qbit-modal select {
@@ -125,6 +167,7 @@
             margin-top: 4px;
         }
         .qbit-modal-dark input[type="text"],
+        .qbit-modal-dark input[type="url"],
         .qbit-modal-dark input[type="password"],
         .qbit-modal-dark input[type="number"],
         .qbit-modal-dark select {
@@ -508,9 +551,13 @@
         modal.innerHTML = `
             <h2>⚙️ qBittorrent Settings</h2>
             <div class="qbit-modal-content">
-                <label>
-                    qBittorrent URL:
-                    <input type="text" id="qbit-cfg-url" value="${escapeHtml(CONFIG.qbittorrent.url)}" placeholder="http://localhost:8080">
+                <label for="qbit-cfg-url">
+                    Primary URL:
+                    <input type="url" id="qbit-cfg-url" value="${escapeHtml(CONFIG.qbittorrent.primaryUrl)}" placeholder="http://localhost:8080">
+                </label>
+                <label for="qbit-cfg-backup-url">
+                    Backup URL (optional):
+                    <input type="url" id="qbit-cfg-backup-url" value="${escapeHtml(CONFIG.qbittorrent.backupUrl)}" placeholder="http://100.x.x.x:8080">
                 </label>
                 <label>
                     Username:
@@ -716,7 +763,14 @@
             GM_setValue('qbit_daemon_token', daemon.token);
             GM_setValue('qbit_daemon_destination', destinationConnection === JSON.stringify([daemon.url, daemon.token]) ? daemonDestination.value : '');
 
+            const backupUrl = modal.querySelector('#qbit-cfg-backup-url').value.trim().replace(/\/+$/, '');
+            if (backupUrl && !/^https?:\/\/[^\s]+$/i.test(backupUrl)) {
+                showToast('备用地址必须以 http:// 或 https:// 开头', 'error');
+                return;
+            }
+            selectedQbitUrl = '';
             GM_setValue('qbit_url', url);
+            GM_setValue('qbit_backup_url', backupUrl);
             GM_setValue('qbit_username', username);
             GM_setValue('qbit_password', password);
             GM_setValue('qbit_savepath', savePath);
@@ -859,7 +913,7 @@
         };
     }
 
-    function showFollowModal(name = '', torrentUrl = null) {
+    function showFollowModal(name = '', torrentUrl = null, category = CONFIG.category) {
         if (!CONFIG.daemon.enabled) {
             showConfigModal();
             return;
@@ -998,8 +1052,8 @@
                     // Keep Safari's login initiation inside this user gesture.
                     if (!await signInFromGestureIfNeeded()) throw new Error('qBittorrent sign-in did not finish. Nothing was followed. Try again.');
                     torrentAdded = isMagnetUrl(torrentUrl)
-                        ? await addTorrentByUrl(torrentUrl, name)
-                        : await handleTorrentDownload(torrentUrl, extractTorrentName(torrentUrl) + '.torrent');
+                        ? await addTorrentByUrl(torrentUrl, name, 0, category)
+                        : await handleTorrentDownload(torrentUrl, extractTorrentName(torrentUrl) + '.torrent', category);
                     if (!torrentAdded) throw new Error('Torrent was not added. Nothing was followed. Check qBittorrent and try again.');
                 }
                 status.textContent = 'Saving follow on daemon…';
@@ -1167,7 +1221,7 @@
     function getAutoLoginMarker() {
         const m = location.hash.match(AUTOLOGIN_HASH_RE);
         if (!m) return null;
-        if (location.origin !== getOriginFromUrl(CONFIG.qbittorrent.url)) return null;
+        if (![CONFIG.qbittorrent.primaryUrl, CONFIG.qbittorrent.backupUrl].filter(Boolean).some(url => location.origin === getOriginFromUrl(url))) return null;
         return { nonce: m[1], background: !!m[2] };
     }
 
@@ -1280,7 +1334,7 @@
 
     function prewarmSafariSession() {
         if (!isSafari || shouldUseFetch() || safariProbePromise) return;
-        safariProbePromise = probeSession()
+        safariProbePromise = selectQbitAddress().then(ok => ok && probeSession())
             .then((ok) => {
                 safariProbeOk = ok;
                 safariProbeAt = Date.now();
@@ -1697,6 +1751,10 @@
     }
 
     async function ensureAuthenticated() {
+        if (!await selectQbitAddress()) {
+            showToast('主地址和备用地址都无法访问 qBittorrent API', 'error');
+            return false;
+        }
         // When using fetch, try making a request first - browser may already have valid cookies
         if (shouldUseFetch()) {
             try {
@@ -1812,7 +1870,7 @@
         console.warn(`qBittorrent ${kind} failed:`, response.status, response.responseText, response.responseHeaders);
     }
 
-    async function addTorrentByUrl(url, torrentName = '', retryCount = 0) {
+    async function addTorrentByUrl(url, torrentName = '', retryCount = 0, category = CONFIG.category) {
         if (!await ensureAuthenticated()) {
             return false;
         }
@@ -1828,8 +1886,8 @@
             }
 
             // Add category if configured
-            if (CONFIG.category) {
-                formData.append('category', CONFIG.category);
+            if (category) {
+                formData.append('category', category);
             }
 
             // Auto-start setting ('paused' for qBittorrent 4.x, 'stopped' for 5.x)
@@ -1860,7 +1918,7 @@
                 debugLog('qBittorrent: Got 403, forcing re-login...');
                 qbitSessionId = null;
                 GM_setValue('qbit_session', null);
-                return await addTorrentByUrl(url, torrentName, retryCount + 1);
+                return await addTorrentByUrl(url, torrentName, retryCount + 1, category);
             } else {
                 if (response.status === 415) console.warn('qBittorrent 415 - invalid torrent. URL:', url);
                 reportAddFailure(response, result, 'add torrent');
@@ -1873,7 +1931,7 @@
         }
     }
 
-    async function addTorrentByFile(fileBlob, fileName, retryCount = 0) {
+    async function addTorrentByFile(fileBlob, fileName, retryCount = 0, category = CONFIG.category) {
         if (!await ensureAuthenticated()) {
             return false;
         }
@@ -1913,8 +1971,8 @@
             }
 
             // Add category if configured
-            if (CONFIG.category) {
-                parts.push(stringToBytes(`--${boundary}\r\nContent-Disposition: form-data; name="category"\r\n\r\n${CONFIG.category}\r\n`));
+            if (category) {
+                parts.push(stringToBytes(`--${boundary}\r\nContent-Disposition: form-data; name="category"\r\n\r\n${category}\r\n`));
             }
 
             // Auto-start setting ('paused' for qBittorrent 4.x, 'stopped' for 5.x)
@@ -1956,7 +2014,7 @@
                 debugLog('qBittorrent: Got 403, forcing re-login...');
                 qbitSessionId = null;
                 GM_setValue('qbit_session', null);
-                return await addTorrentByFile(fileBlob, fileName, retryCount + 1);
+                return await addTorrentByFile(fileBlob, fileName, retryCount + 1, category);
             } else {
                 reportAddFailure(response, result, 'upload');
                 return false;
@@ -2092,7 +2150,7 @@
         }
     }
 
-    async function handleTorrentDownload(url, fileName) {
+    async function handleTorrentDownload(url, fileName, category = CONFIG.category) {
         showToast('Downloading torrent file...', 'info');
 
         try {
@@ -2102,13 +2160,13 @@
                 // URL itself rather than uploading garbage
                 debugLog('Downloaded file is not bencoded, trying URL method');
                 showToast('Tracker sent a non-torrent response (login page?), trying URL method...', 'info');
-                return await addTorrentByUrl(url, fileName);
+                return await addTorrentByUrl(url, fileName, 0, category);
             }
-            return await addTorrentByFile(blob, fileName);
+            return await addTorrentByFile(blob, fileName, 0, category);
         } catch (error) {
             // If download failed, try adding by URL (qBittorrent will download it)
             debugLog('Direct download failed, trying URL method:', error);
-            return await addTorrentByUrl(url, fileName);
+            return await addTorrentByUrl(url, fileName, 0, category);
         }
     }
 
@@ -2215,6 +2273,8 @@
             const content = `
                 <p>Send this to qBittorrent?</p>
                 <div class="qbit-torrent-name">${escapeHtml(torrentName)}</div>
+                <label>下载分类 <select class="qbit-download-category"></select></label>
+                <p class="qbit-category-status" role="status">正在读取分类…</p>
             `;
 
             const magnet = isMagnetUrl(url);
@@ -2232,18 +2292,41 @@
                   }];
 
             if (CONFIG.daemon.enabled) {
-                extraButtons.push({ label: 'Add & follow TV show…', onClick: () => showFollowModal(followName, url) });
+                extraButtons.push({ label: 'Add & follow TV show…', onClick: () => showFollowModal(followName, url, categorySelect.value) });
             }
             prewarmSafariSession();
-            showModal('🧲 Add Torrent', content, async () => {
+            const dialog = showModal('🧲 Add Torrent', content, async () => {
+                const category = categorySelect.value;
                 // Runs synchronously inside the tap: may open the sign-in tab
                 if (!await signInFromGestureIfNeeded()) return;
                 if (magnet) {
-                    await addTorrentByUrl(url, torrentName);
+                    await addTorrentByUrl(url, torrentName, 0, category);
                 } else {
-                    await handleTorrentDownload(url, torrentName + '.torrent');
+                    await handleTorrentDownload(url, torrentName + '.torrent', category);
                 }
             }, null, { extraButtons });
+            const categorySelect = dialog.modal.querySelector('.qbit-download-category');
+            const status = dialog.modal.querySelector('.qbit-category-status');
+            const defaultCategory = CONFIG.category;
+            categorySelect.add(new Option('不分类', ''));
+            if (defaultCategory) categorySelect.add(new Option(defaultCategory, defaultCategory));
+            categorySelect.value = defaultCategory;
+            selectQbitAddress().then(ok => {
+                if (!ok) throw new Error('No reachable qBittorrent address');
+                return qbitRequest('/api/v2/torrents/categories', 'GET', null);
+            }).then(response => {
+                if (response.status !== 200) throw new Error('Category request failed');
+                const categories = JSON.parse(response.responseText);
+                if (!categories || Array.isArray(categories) || typeof categories !== 'object') {
+                    throw new Error('Invalid category response');
+                }
+                for (const name of Object.keys(categories).sort((a, b) => a.localeCompare(b))) {
+                    if (name && name !== defaultCategory) categorySelect.add(new Option(name, name));
+                }
+                status.textContent = '';
+            }).catch(() => {
+                status.textContent = '暂时无法读取完整分类，可使用默认分类或不分类。';
+            });
         } else {
             event.preventDefault();
             event.stopPropagation();
@@ -2343,7 +2426,7 @@
                 const response = await qbitRequest('/api/v2/app/version', 'GET', null);
                 debugLog('qBittorrent: Test response:', response.status, response.responseText);
                 if (response.status === 200) {
-                    showToast(`Connected to qBittorrent ${response.responseText}`, 'success');
+                    showToast(`Connected to qBittorrent ${response.responseText} · ${CONFIG.qbittorrent.url}`, 'success');
                 } else {
                     showToast(`Connection issue: HTTP ${response.status}`, 'error');
                     console.warn('qBittorrent test failed - full response:', response);
