@@ -1,9 +1,12 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.16.0
+// @version      1.16.1
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
+// @homepageURL  https://github.com/joshkerr/qbit-tampermonkey
+// @updateURL    https://raw.githubusercontent.com/joshkerr/qbit-tampermonkey/main/qbittorrent-interceptor.user.js
+// @downloadURL  https://raw.githubusercontent.com/joshkerr/qbit-tampermonkey/main/qbittorrent-interceptor.user.js
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
