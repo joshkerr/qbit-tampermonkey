@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.15.1
+// @version      1.16.0
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
 // @match        *://*/*
@@ -180,7 +180,7 @@
             margin: 0;
             padding: 12px 16px 12px 12px;
             border-radius: 14px;
-            border: 0.5px solid rgba(255, 255, 255, 0.6);
+            border: 1.5px solid var(--qbit-accent, rgba(255, 255, 255, 0.6));
             background: rgba(246, 246, 248, 0.72);
             -webkit-backdrop-filter: blur(24px) saturate(180%);
             backdrop-filter: blur(24px) saturate(180%);
@@ -202,24 +202,25 @@
             height: 26px;
         }
         .qbit-toast-text { flex: 1; min-width: 0; }
-        .qbit-toast-success .qbit-toast-icon { color: #28a745; }
-        .qbit-toast-error .qbit-toast-icon { color: #ff3b30; }
-        .qbit-toast-info .qbit-toast-icon { color: #007aff; }
+        /* The type color drives both the icon and the toast's edge */
+        .qbit-toast-success { --qbit-accent: #28a745; }
+        .qbit-toast-error { --qbit-accent: #ff3b30; }
+        .qbit-toast-info { --qbit-accent: #007aff; }
+        .qbit-toast .qbit-toast-icon { color: var(--qbit-accent); }
         /* Browsers without backdrop-filter get a near-opaque panel so text stays readable */
         @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
             .qbit-toast { background: rgba(246, 246, 248, 0.97); }
         }
         @media (prefers-color-scheme: dark) {
             .qbit-toast {
-                border-color: rgba(255, 255, 255, 0.14);
                 background: rgba(40, 40, 44, 0.66);
                 box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3),
                     inset 0 1px 0 rgba(255, 255, 255, 0.08);
                 color: #f5f5f7;
             }
-            .qbit-toast-success .qbit-toast-icon { color: #32d74b; }
-            .qbit-toast-error .qbit-toast-icon { color: #ff453a; }
-            .qbit-toast-info .qbit-toast-icon { color: #0a84ff; }
+            .qbit-toast-success { --qbit-accent: #32d74b; }
+            .qbit-toast-error { --qbit-accent: #ff453a; }
+            .qbit-toast-info { --qbit-accent: #0a84ff; }
             @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
                 .qbit-toast { background: rgba(40, 40, 44, 0.97); }
             }
