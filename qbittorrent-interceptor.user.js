@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.15.0
+// @version      1.15.1
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
 // @match        *://*/*
@@ -2093,8 +2093,6 @@
     }
 
     async function handleTorrentDownload(url, fileName) {
-        showToast('Downloading torrent file...', 'info');
-
         try {
             const blob = await downloadTorrentFile(url);
             if (!(await looksLikeTorrentFile(blob))) {
