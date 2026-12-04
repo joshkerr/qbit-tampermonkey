@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         qBittorrent Torrent Interceptor
 // @namespace    https://github.com/joshkerr/qbit-tampermonkey
-// @version      1.16.1
+// @version      1.17.0
 // @description  Intercept torrent downloads and magnet links, send them to qBittorrent, follow TV shows with qbt-dl, or download locally
 // @author       joshkerr
 // @homepageURL  https://github.com/joshkerr/qbit-tampermonkey
@@ -170,9 +170,19 @@
             background: #444;
             color: #fff;
         }
+        /* Liquid Glass-style toast. Rules below set only the custom properties:
+           the background and shadow are declared once here, so type, dark-mode
+           and fallback rules can't override one another by cascade order. */
         .qbit-toast {
+            --qbit-accent: #007aff;
+            --qbit-tint: rgba(0, 122, 255, 0.14);
+            --qbit-base: rgba(250, 250, 252, 0.58);
+            --qbit-sheen: rgba(255, 255, 255, 0.55);
+            --qbit-rim: rgba(255, 255, 255, 0.7);
+            --qbit-rim-low: rgba(255, 255, 255, 0.25);
+            --qbit-shadow: rgba(0, 0, 0, 0.16);
             position: fixed;
-            bottom: 20px;
+            top: 20px;
             right: 20px;
             display: flex;
             align-items: center;
@@ -181,60 +191,72 @@
             min-width: 240px;
             max-width: 360px;
             margin: 0;
-            padding: 12px 16px 12px 12px;
-            border-radius: 14px;
-            border: 1.5px solid var(--qbit-accent, rgba(255, 255, 255, 0.6));
-            background: rgba(246, 246, 248, 0.72);
-            -webkit-backdrop-filter: blur(24px) saturate(180%);
-            backdrop-filter: blur(24px) saturate(180%);
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.08),
-                inset 0 1px 0 rgba(255, 255, 255, 0.5);
+            padding: 13px 18px 13px 13px;
+            border-radius: 20px;
+            border: 2.5px solid var(--qbit-accent);
+            /* Top-down specular sheen over a status tint over frosted glass */
+            background-color: var(--qbit-base);
+            background-image:
+                linear-gradient(180deg, var(--qbit-sheen) 0%, rgba(255, 255, 255, 0) 55%),
+                linear-gradient(var(--qbit-tint), var(--qbit-tint));
+            -webkit-backdrop-filter: blur(28px) saturate(200%) brightness(1.05);
+            backdrop-filter: blur(28px) saturate(200%) brightness(1.05);
+            /* Lit inner rim along the top, faint one along the bottom, then a soft lift */
+            box-shadow:
+                inset 0 1.5px 0 var(--qbit-rim),
+                inset 0 -1px 0 var(--qbit-rim-low),
+                inset 0 0 0 1px var(--qbit-rim-low),
+                0 12px 32px var(--qbit-shadow),
+                0 2px 6px rgba(0, 0, 0, 0.08);
             color: #1d1d1f;
             font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
             letter-spacing: -0.01em;
             text-align: left;
             overflow-wrap: anywhere;
             z-index: 999999;
-            animation: qbit-slide-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.1);
-            transition: bottom 0.25s ease;
+            animation: qbit-slide-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+            transition: top 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
         }
         .qbit-toast-icon {
             flex: none;
             display: block;
             width: 26px;
             height: 26px;
+            filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.15));
         }
         .qbit-toast-text { flex: 1; min-width: 0; }
-        /* The type color drives both the icon and the toast's edge */
-        .qbit-toast-success { --qbit-accent: #28a745; }
-        .qbit-toast-error { --qbit-accent: #ff3b30; }
-        .qbit-toast-info { --qbit-accent: #007aff; }
+        /* The type color drives the icon, the border and the glass tint */
+        .qbit-toast-success { --qbit-accent: #28a745; --qbit-tint: rgba(40, 200, 80, 0.2); }
+        .qbit-toast-error { --qbit-accent: #ff3b30; --qbit-tint: rgba(255, 59, 48, 0.18); }
+        .qbit-toast-info { --qbit-accent: #007aff; --qbit-tint: rgba(0, 122, 255, 0.14); }
         .qbit-toast .qbit-toast-icon { color: var(--qbit-accent); }
         /* Browsers without backdrop-filter get a near-opaque panel so text stays readable */
         @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-            .qbit-toast { background: rgba(246, 246, 248, 0.97); }
+            .qbit-toast { --qbit-base: rgba(246, 246, 248, 0.97); }
         }
         @media (prefers-color-scheme: dark) {
             .qbit-toast {
-                background: rgba(40, 40, 44, 0.66);
-                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3),
-                    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+                --qbit-base: rgba(36, 36, 40, 0.58);
+                --qbit-sheen: rgba(255, 255, 255, 0.14);
+                --qbit-rim: rgba(255, 255, 255, 0.28);
+                --qbit-rim-low: rgba(255, 255, 255, 0.08);
+                --qbit-shadow: rgba(0, 0, 0, 0.45);
                 color: #f5f5f7;
             }
-            .qbit-toast-success { --qbit-accent: #32d74b; }
-            .qbit-toast-error { --qbit-accent: #ff453a; }
-            .qbit-toast-info { --qbit-accent: #0a84ff; }
+            .qbit-toast-success { --qbit-accent: #32d74b; --qbit-tint: rgba(50, 215, 75, 0.22); }
+            .qbit-toast-error { --qbit-accent: #ff453a; --qbit-tint: rgba(255, 69, 58, 0.24); }
+            .qbit-toast-info { --qbit-accent: #0a84ff; --qbit-tint: rgba(10, 132, 255, 0.18); }
             @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-                .qbit-toast { background: rgba(40, 40, 44, 0.97); }
+                .qbit-toast { --qbit-base: rgba(40, 40, 44, 0.97); }
             }
         }
         @keyframes qbit-slide-in {
             from {
-                transform: translateX(100%);
+                transform: translateX(calc(100% + 24px)) scale(0.96);
                 opacity: 0;
             }
             to {
-                transform: translateX(0);
+                transform: translateX(0) scale(1);
                 opacity: 1;
             }
         }
@@ -343,6 +365,10 @@
         }
     }
 
+    // Distance from the viewport's top-right corner, and between stacked toasts
+    const TOAST_EDGE = 20;
+    const TOAST_GAP = 10;
+
     function showToast(message, type = 'info') {
         if (!CONFIG.showNotifications) return;
 
@@ -362,10 +388,11 @@
         text.className = 'qbit-toast-text';
         text.textContent = message;
         toast.appendChild(text);
-        // New toasts go on top of the stack, so place this one before it is
-        // shown instead of letting it animate up from the bottom
-        toast.style.bottom = `${nextToastBottom()}px`;
+        // Like macOS notifications, the newest toast takes the top-right slot
+        // and pushes older ones down
+        toast.style.top = `${TOAST_EDGE}px`;
         document.body.appendChild(toast);
+        restackToasts();
 
         setTimeout(() => {
             toast.style.animation = 'qbit-slide-in 0.3s ease reverse';
@@ -376,20 +403,13 @@
         }, 4000);
     }
 
-    // Stack toasts upward by their real heights, since long messages wrap
-    function nextToastBottom() {
-        let bottom = 20;
-        document.querySelectorAll('.qbit-toast').forEach(t => {
-            bottom += t.offsetHeight + 10;
-        });
-        return bottom;
-    }
-
+    // Stack toasts downward, newest first, by their real heights since long
+    // messages wrap
     function restackToasts() {
-        let bottom = 20;
-        document.querySelectorAll('.qbit-toast').forEach(t => {
-            t.style.bottom = `${bottom}px`;
-            bottom += t.offsetHeight + 10;
+        let top = TOAST_EDGE;
+        Array.from(document.querySelectorAll('.qbit-toast')).reverse().forEach(t => {
+            t.style.top = `${top}px`;
+            top += t.offsetHeight + TOAST_GAP;
         });
     }
 
